@@ -5,6 +5,10 @@
  * @package Custom_404_Pro
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * Helpers class.
  */
@@ -114,13 +118,56 @@ class Helpers {
 	}
 
 	/**
+	 * Returns the ID of every site in the network.
+	 *
+	 * get_sites() returns at most 100 sites unless told otherwise, so network
+	 * activation and uninstall used to skip every site after the hundredth.
+	 *
+	 * @since 3.17.0
+	 * @return int[] Site IDs.
+	 */
+	public static function network_site_ids(): array {
+		return array_map(
+			'intval',
+			get_sites(
+				array(
+					'fields' => 'ids',
+					'number' => 0,
+				)
+			)
+		);
+	}
+
+	/**
+	 * Adds this plugin's tables to those dropped when a Multisite site is deleted.
+	 *
+	 * Hooked to wpmu_drop_tables, which core applies while switched to the site
+	 * being deleted, so $wpdb->prefix is that site's prefix.
+	 *
+	 * @since 3.17.0
+	 * @param string[] $tables Tables core will drop.
+	 * @return string[]
+	 */
+	public static function add_site_tables( $tables ): array {
+		global $wpdb;
+		$tables   = (array) $tables;
+		$tables[] = $wpdb->prefix . 'custom_404_pro_logs';
+		$tables[] = $wpdb->prefix . 'custom_404_pro_options';
+		return $tables;
+	}
+
+	/**
 	 * Generates an admin notice HTML string.
 	 *
+	 * @deprecated 3.17.0 Unused since notices became codes (see
+	 *             AdminClass::notice_message()). It also inserts both arguments
+	 *             unescaped. To be removed in 4.0.0.
 	 * @param string $type    Notice type (success, error, warning, info).
 	 * @param string $message Notice message.
 	 * @return string HTML for the notice.
 	 */
 	public function admin_notice( $type, $message ) {
+		_deprecated_function( __METHOD__, '3.17.0', 'wp_admin_notice()' );
 		$html  = '';
 		$html .= '<div class="notice notice-' . $type . '">';
 		$html .= '   <p>' . $message . '</p>';
@@ -143,9 +190,12 @@ class Helpers {
 	/**
 	 * Returns the count of legacy log posts.
 	 *
+	 * @deprecated 3.17.0 Logs have not been stored as c4p_log posts since 3.0,
+	 *             and nothing calls this. To be removed in 4.0.0.
 	 * @return int Number of old log posts.
 	 */
 	public function get_old_logs_count() {
+		_deprecated_function( __METHOD__, '3.17.0' );
 		global $wpdb;
 		$query  = $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}posts WHERE post_type = %s", 'c4p_log' ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$result = $wpdb->get_var( $query ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared
@@ -155,9 +205,12 @@ class Helpers {
 	/**
 	 * Deletes legacy log posts by ID.
 	 *
+	 * @deprecated 3.17.0 Logs have not been stored as c4p_log posts since 3.0,
+	 *             and nothing calls this. To be removed in 4.0.0.
 	 * @param array $log_ids Array of post IDs to delete.
 	 */
 	public function delete_old_logs( $log_ids ) {
+		_deprecated_function( __METHOD__, '3.17.0', 'wp_delete_post()' );
 		foreach ( $log_ids as $id ) {
 			wp_delete_post( $id, true );
 		}
@@ -190,7 +243,10 @@ class Helpers {
 		}
 		if ( ! is_wp_error( $result ) ) {
 			if ( ! empty( $is_deleting_old ) && $is_deleting_old ) {
-				self::delete_old_logs( $log_ids );
+				// Inlined rather than calling the deprecated delete_old_logs().
+				foreach ( $log_ids as $id ) {
+					wp_delete_post( $id, true );
+				}
 			}
 		}
 		return $result;
@@ -352,8 +408,6 @@ class Helpers {
 	 * @since 3.15.5 Streams in batches; values are CSV-quoted and formula-escaped.
 	 */
 	public function export_logs_csv() {
-		global $wpdb;
-
 		$filename = 'custom-404-pro-logs-' . gmdate( 'Y-m-d-His' ) . '.csv';
 
 		nocache_headers();
@@ -365,6 +419,30 @@ class Helpers {
 			return;
 		}
 
+		$this->stream_logs_csv( $handle );
+
+		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closes the php://output stream, not a file.
+		exit;
+	}
+
+	/**
+	 * Writes the header row and every log row to an open CSV stream.
+	 *
+	 * Pages by primary key (WHERE id > last id seen) rather than LIMIT/OFFSET.
+	 * OFFSET makes MySQL read and discard every earlier row on each batch, so
+	 * the export slowed down quadratically with the table's size. It also
+	 * skipped rows: when the oldest rows were deleted mid-export, as the daily
+	 * prune does, every later batch shifted forward past rows that still
+	 * existed.
+	 *
+	 * @since 3.17.0
+	 * @param resource $handle     Open stream to write to.
+	 * @param int      $batch_size Rows read per query.
+	 * @return int Number of log rows written.
+	 */
+	public function stream_logs_csv( $handle, int $batch_size = self::EXPORT_BATCH_SIZE ): int {
+		global $wpdb;
+
 		$columns = $this->get_logs_columns();
 		$fields  = array();
 		foreach ( (array) $columns as $column ) {
@@ -374,24 +452,25 @@ class Helpers {
 			$this->write_csv_row( $handle, $fields );
 		}
 
-		$table     = $wpdb->prefix . $this->table_logs;
-		$offset    = 0;
-		$row_count = 0;
+		$table      = $wpdb->prefix . $this->table_logs;
+		$batch_size = max( 1, $batch_size );
+		$last_id    = 0;
+		$written    = 0;
 		do {
 			$rows = (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared
-				$wpdb->prepare( 'SELECT * FROM ' . $table . ' ORDER BY id ASC LIMIT %d OFFSET %d', self::EXPORT_BATCH_SIZE, $offset ),
+				// $table is $wpdb->prefix plus a constant; the %i identifier placeholder needs WordPress 6.2.
+				$wpdb->prepare( 'SELECT * FROM ' . $table . ' WHERE id > %d ORDER BY id ASC LIMIT %d', $last_id, $batch_size ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 				ARRAY_A
 			);
 			$row_count = count( $rows );
 
 			foreach ( $rows as $row ) {
 				$this->write_csv_row( $handle, array_map( array( $this, 'escape_csv_value' ), $row ) );
+				$last_id = (int) $row['id'];
+				++$written;
 			}
+		} while ( $row_count === $batch_size );
 
-			$offset += self::EXPORT_BATCH_SIZE;
-		} while ( self::EXPORT_BATCH_SIZE === $row_count );
-
-		fclose( $handle );
-		exit;
+		return $written;
 	}
 }

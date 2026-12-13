@@ -5,6 +5,10 @@
  * @package Custom_404_Pro
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 if ( ! class_exists( 'WP_List_Table' ) ) {
 	include_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
 }
@@ -76,6 +80,7 @@ class LogsClass extends WP_List_Table {
 	 * large log tables.
 	 *
 	 * @since 3.15.4 Pagination moved into SQL; clause order corrected.
+ * @since 3.17.0 Shows and searches percent-encoded values as stored.
 	 */
 	public function prepare_items() {
 		global $wpdb;
@@ -89,18 +94,23 @@ class LogsClass extends WP_List_Table {
 		$table   = $wpdb->prefix . $helpers->table_logs;
 
 		// WHERE must be built first: appending ORDER BY before it is invalid SQL.
-		$where = '';
-		if ( array_key_exists( 's', $_GET ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			$search = sanitize_text_field( wp_unslash( $_GET['s'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			if ( '' !== $search ) {
-				$where = $this->build_search_clause( $search );
-			}
+		// The term is not run through sanitize_text_field(): that deletes every
+		// %XX sequence, and logged paths are stored percent-encoded, so a search
+		// for "caf%C3%A9" became a search for "caf". It only reaches SQL through
+		// esc_like() and prepare() in build_search_clause().
+		$where  = '';
+		$search = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? trim( wp_unslash( $_GET['s'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( '' !== $search ) {
+			$where = $this->build_search_clause( $search );
 		}
 
 		// Count every matching row so pagination reports the real total.
 		$total_items = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . $table . $where ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared
 
-		$sql = 'SELECT * FROM ' . $table . $where;
+		// UNIX_TIMESTAMP() turns the TIMESTAMP column back into the real moment,
+		// whatever time zone the MySQL server or session uses, so the screen can
+		// show it in the site's time zone.
+		$sql = 'SELECT *, UNIX_TIMESTAMP(created) AS created_ts FROM ' . $table . $where;
 
 		$order_by = '';
 		$order    = '';
@@ -124,15 +134,20 @@ class LogsClass extends WP_List_Table {
 
 		$sql_data = $wpdb->get_results( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared
 
+		// Values are kept exactly as stored and escaped where they are printed
+		// (column_default(), column_ip(), column_cb()). Before 3.17.0 they went
+		// through sanitize_text_field(), which deletes every %XX sequence, so a
+		// logged "/caf%C3%A9" was listed as "/caf" and a path in Chinese as "//".
 		$data = array();
 		foreach ( (array) $sql_data as $row ) {
 			$data[] = array(
 				'id'         => (int) $row->id,
-				'ip'         => sanitize_text_field( $row->ip ),
-				'path'       => sanitize_text_field( $row->path ),
-				'referer'    => sanitize_text_field( $row->referer ),
-				'user_agent' => sanitize_text_field( $row->user_agent ),
-				'created'    => sanitize_text_field( $row->created ),
+				'ip'         => (string) $row->ip,
+				'path'       => (string) $row->path,
+				'referer'    => (string) $row->referer,
+				'user_agent' => (string) $row->user_agent,
+				'created'    => (string) $row->created,
+				'created_ts' => (int) $row->created_ts,
 			);
 		}
 
@@ -147,12 +162,15 @@ class LogsClass extends WP_List_Table {
 	 * user input into the query. An unrecognised column is ignored entirely.
 	 *
 	 * @since 3.15.4 Column names are whitelisted; unknown values no longer emit a bare direction.
+	 * @deprecated 3.17.0 prepare_items() builds the clause itself; nothing calls
+	 *             this. To be removed in 4.0.0.
 	 * @param string $order_by Requested orderby query argument.
 	 * @param string $order    Requested sort direction.
 	 * @param string $sql      SQL query string built so far.
 	 * @return string Modified SQL query string.
 	 */
 	public function manage_sorting( $order_by, $order, $sql ) {
+		_deprecated_function( __METHOD__, '3.17.0' );
 		if ( ! isset( self::SORTABLE_COLUMN_MAP[ $order_by ] ) ) {
 			return $sql;
 		}
@@ -173,10 +191,11 @@ class LogsClass extends WP_List_Table {
 	 * so ties here are routine rather than exotic. `id` is the primary key and
 	 * breaks every tie.
 	 *
-	 * With no sort requested the rows come back in `id` order, which is the
-	 * order the screen showed before pagination moved into SQL.
+	 * With no sort requested the newest rows come first, so the 404s that just
+	 * happened are on page one rather than the last page.
 	 *
 	 * @since 3.15.4
+	 * @since 3.17.0 Newest first by default (was oldest first).
 	 * @param string $order_by Requested orderby query argument.
 	 * @param string $order    Requested sort direction.
 	 * @return string ORDER BY clause, including the leading space.
@@ -185,7 +204,7 @@ class LogsClass extends WP_List_Table {
 		$direction = ( 'DESC' === strtoupper( (string) $order ) ) ? 'DESC' : 'ASC';
 
 		if ( ! isset( self::SORTABLE_COLUMN_MAP[ $order_by ] ) ) {
-			return ' ORDER BY id ASC';
+			return ' ORDER BY id DESC';
 		}
 
 		return ' ORDER BY ' . self::SORTABLE_COLUMN_MAP[ $order_by ] . ' ' . $direction . ', id ' . $direction;
@@ -214,11 +233,14 @@ class LogsClass extends WP_List_Table {
 	/**
 	 * Handles search filtering of the logs table.
 	 *
+	 * @deprecated 3.17.0 prepare_items() builds the clause itself; nothing calls
+	 *             this. To be removed in 4.0.0.
 	 * @param string $search Search string.
 	 * @param string $sql SQL query string.
 	 * @return string Modified SQL query string.
 	 */
 	public function manage_search( $search, $sql ) {
+		_deprecated_function( __METHOD__, '3.17.0' );
 		return $sql . $this->build_search_clause( $search );
 	}
 
@@ -254,10 +276,29 @@ class LogsClass extends WP_List_Table {
 			case 'path':
 			case 'referer':
 			case 'user_agent':
-			case 'created':
 				// WP_List_Table echoes column values verbatim, so escape here.
 				return esc_html( $item[ $column_name ] );
 		}
+	}
+
+	/**
+	 * Renders the Created column in the site's time zone and date format.
+	 *
+	 * Before 3.17.0 the raw MySQL value was printed, which is in the database
+	 * server's time zone (usually UTC) and carries no zone, so on most sites
+	 * every time looked hours off.
+	 *
+	 * @since 3.17.0
+	 * @param array $item Row data.
+	 * @return string Column HTML.
+	 */
+	public function column_created( $item ) {
+		$timestamp = (int) $item['created_ts'];
+		return sprintf(
+			'<time datetime="%1$s">%2$s</time>',
+			esc_attr( gmdate( 'c', $timestamp ) ),
+			esc_html( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $timestamp ) )
+		);
 	}
 
 	/**

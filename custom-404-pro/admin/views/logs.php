@@ -5,6 +5,10 @@
  * @package Custom_404_Pro
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 $logs_table  = new LogsClass();
 $logs_table->prepare_items();
 
@@ -17,7 +21,7 @@ $max_days    = isset( $options['log_retention_days'] ) ? (int) $options['log_ret
 ?>
 
 <div class="wrap">
-	<h2><?php esc_html_e( 'Logs', 'custom-404-pro' ); ?></h2>
+	<h1><?php esc_html_e( 'Logs', 'custom-404-pro' ); ?></h1>
 
 	<p>
 		<?php
@@ -59,21 +63,38 @@ $max_days    = isset( $options['log_retention_days'] ) ? (int) $options['log_ret
 	</p>
 	<?php endif; ?>
 
+	<?php if ( 'c4p-logs--delete-all' === self::requested_log_action() ) : ?>
+		<div class="notice notice-warning inline" id="c4p-confirm-delete-all">
+			<p>
+				<strong>
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: %d: number of log rows */
+							_n( 'Permanently delete %d log entry?', 'Permanently delete all %d log entries?', $total_count, 'custom-404-pro' ),
+							(int) $total_count
+						)
+					);
+					?>
+				</strong>
+				<?php esc_html_e( 'This cannot be undone. Export them first if you may need them later.', 'custom-404-pro' ); ?>
+			</p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=c4p-main' ) ); ?>">
+				<input type="hidden" name="action" value="c4p-logs--delete-all" />
+				<?php wp_nonce_field( 'c4p-logs--delete-all' ); ?>
+				<p>
+					<?php submit_button( __( 'Delete All Logs', 'custom-404-pro' ), 'primary', 'submit', false ); ?>
+					<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=c4p-main' ) ); ?>"><?php esc_html_e( 'Cancel', 'custom-404-pro' ); ?></a>
+				</p>
+			</form>
+		</div>
+	<?php endif; ?>
+
 	<form id="form_logs" method="GET">
 		<!-- For plugins, we also need to ensure that the form posts back to our current page -->
 		<input type="hidden" name="page" value="<?php echo esc_attr( sanitize_text_field( wp_unslash( $_REQUEST['page'] ?? '' ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended ?>" />
 		<!-- Now we can render the completed list table -->
-		<p class="search-box">
-			<label class="screen-reader-text" for="search_id-search-input"><?php esc_html_e( 'Search', 'custom-404-pro' ); ?></label>
-			<input id="search_id-search-input" type="text" name="s" value="
-			<?php
-			if ( array_key_exists( 's', $_GET ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-				echo esc_attr( sanitize_text_field( wp_unslash( $_GET['s'] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			}
-			?>
-			" autocomplete="off" />
-			<input id="search-submit" class="button" type="submit" name="" value="<?php echo esc_attr__( 'Search', 'custom-404-pro' ); ?>" />
-		</p>
+		<?php $logs_table->search_box( __( 'Search', 'custom-404-pro' ), 'search_id' ); ?>
 		<?php $logs_table->display(); ?>
 	</form>
 </div>

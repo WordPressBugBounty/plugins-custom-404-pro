@@ -2,9 +2,9 @@
 Contributors: kunalnagar
 Donate link: https://www.paypal.me/kunalnagar88/10
 Tags: 404, redirect, custom 404, error page, logging
-Requires at least: 5.0
-Tested up to: 7.1
-Stable tag: 3.16.0
+Requires at least: 6.4
+Tested up to: 7.2
+Stable tag: 3.17.0
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -66,6 +66,14 @@ Some users have reported a conflict with the Divi theme. Try switching to a defa
 
 Yes. Go to **Settings → General** and uncheck **Log IP**. All future log entries will record `N/A` instead of the visitor's IP address. Existing entries are not modified.
 
+The plugin also suggests text for your privacy policy, describing what the 404 log records and how long it is kept. Find it under **Settings → Privacy → Policy Guide**.
+
+= The logged IP is my proxy's or CDN's address, not the visitor's =
+
+The plugin records the address the connection came from (`REMOTE_ADDR`). It does not trust the `X-Forwarded-For` or `Client-IP` headers, because any visitor can send them with any value. Most hosts and Cloudflare setups already restore the visitor's address on the server. If yours doesn't, add a filter that reads the header your proxy sets, but only if every request passes through that proxy:
+
+`add_filter( 'custom_404_pro_client_ip', function ( $ip ) { return $_SERVER['HTTP_X_REAL_IP'] ?? $ip; } );`
+
 = Why are my settings not saving after a reinstall? =
 
 Always uninstall the plugin from the **Plugins** screen (do not delete the folder directly from the server). Deleting the folder bypasses the uninstall hook and leaves orphaned data in the database. Reinstalling over stale data can cause unexpected behaviour.
@@ -82,13 +90,41 @@ Please open an issue on [GitHub](https://github.com/kunalnagar/custom-404-pro/is
 
 == Upgrade Notice ==
 
+= 3.17.0 =
+Requires WordPress 6.4 or later. Behind a proxy that doesn't pass on the visitor's address, the 404 log now records the proxy's IP; see the custom_404_pro_client_ip filter. Delete All now asks for confirmation.
+
 = 3.16.0 =
-Adds an index to the 404 logs table and widens its ID column. The change is applied once, on the first WordPress admin page load after updating; front-end visitors never trigger it. On a table of a million rows this took about three seconds in testing. If your logs table is very large, consider setting a retention limit under Settings > General before updating.
+Updates the logs table once, on the first admin page load after updating (about 3 seconds per million rows in testing; visitors never trigger it). If your logs table is very large, set a retention limit under Settings > General first.
 
 = 3.15.2 =
 Confirms compatibility with WordPress 7.1. The declared minimum WordPress version has been corrected from 3.0.1 to 5.0 to match what the plugin actually supports.
 
 == Changelog ==
+
+= 3.17.0 =
+* Requires WordPress 6.4 or later, up from 5.0. 6.4 is the oldest version the plugin is tested against; sites on older WordPress keep 3.16.2, as WordPress won't install an update they can't run.
+* Fix: "URL" redirect mode sent visitors to the WordPress login screen instead of the address you entered, whenever that address was on another site (since 3.12.3).
+* Fix: the Delete bulk action on the Logs screen did nothing (since 3.11.1). The bottom bulk-action menu now works too.
+* Fix: a redirect could loop endlessly, writing a log row on every hop, when the chosen page wasn't published or the URL pointed back at the missing address.
+* Fix: the log records the IP address the request came from. It used to trust the Client-IP and X-Forwarded-For headers, which any visitor can set to anything. If your site is behind a proxy that doesn't pass on the visitor's address, use the new custom_404_pro_client_ip filter.
+* Fix: on Multisite, activating the plugin on one site set up every site in the network, and network activation, deactivation and uninstall skipped every site after the 100th. Deleting a site now also deletes its logs table.
+* Fix: admin notices could be made to show any text by crafting a link to the plugin's screens.
+* Fix: the Logs screen showed paths containing encoded characters (accents, spaces, non-Latin scripts) incorrectly, and couldn't search for them.
+* Fix: notification emails claimed to come from the admin's own address, so for admins on Gmail, Outlook and similar they were often rejected or sent to spam. They now come from your site's domain.
+* Fix: log times showed the database server's clock. They now use your site's time zone and date format.
+* Fix: the CSV export slowed down badly on large logs, and could skip rows if the daily cleanup ran while it was exporting.
+* Logs are listed newest first.
+* "Delete All" on the Logs screen now asks for confirmation before deleting anything.
+* New: suggested text for your privacy policy describing what the 404 log stores, under Settings > Privacy > Policy Guide.
+* The About page no longer loads images or a tracking pixel from PayPal, shows the plugin's name correctly, and is more accessible and translatable.
+* The plugin's PHP files can no longer be requested directly.
+* Developers: Helpers::admin_notice(), Helpers::get_old_logs_count(), Helpers::delete_old_logs(), LogsClass::manage_sorting() and LogsClass::manage_search() are deprecated and will be removed in 4.0.0. Nothing in the plugin uses them.
+
+= 3.16.2 =
+* The plugin package now contains only the files the plugin needs to run. Earlier releases also included the developer test suite and tooling configuration, among them a test file that deliberately contains insecure code patterns so the project's code checks can prove they catch them. The plugin never loaded that file and it could not run anything on its own, but security scanners may have flagged it. Updating removes these files. No functional changes.
+
+= 3.16.1 =
+* Confirm compatibility with WordPress 7.2 and PHP 8.6. No functional changes: none of the 7.2 changes to media handling, editor components, the REST API, admin menu icons or jQuery affect this plugin.
 
 = 3.16.0 =
 * Add an index on the logs table `created` column. The retention policy added in 3.14.0 both sorts and filters on that column, so until now every daily cleanup ran a full table scan.

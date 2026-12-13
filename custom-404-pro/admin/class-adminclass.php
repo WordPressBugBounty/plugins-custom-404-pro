@@ -5,6 +5,10 @@
  * @package Custom_404_Pro
  */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * Admin class.
  */
@@ -101,25 +105,100 @@ class AdminClass {
 	}
 
 	/**
-	 * Displays admin notices passed via query string.
+	 * Shows the notice a plugin redirect asked for.
+	 *
+	 * Redirects carry a short code (c4p-notice=saved), never the message text.
+	 * Before 3.17.0 the text itself travelled in the URL, so anyone could craft
+	 * a link that showed an administrator any message they liked, inside
+	 * wp-admin and styled as a genuine notice. Unknown codes show nothing, and
+	 * notices only appear on the plugin's own screens.
+	 *
+	 * @since 3.17.0 Reads a notice code instead of message text.
 	 */
 	public function custom_404_pro_notices() {
-		$message      = '';
-		$message_type = 'success';
-		$html         = '';
-		if ( current_user_can( 'manage_options' ) ) {
-			if ( array_key_exists( 'c4pmessage', $_REQUEST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-				$message = esc_html( urldecode( sanitize_text_field( wp_unslash( $_REQUEST['c4pmessage'] ) ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-				if ( array_key_exists( 'c4pmessageType', $_REQUEST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-					$allowed_types  = array( 'success', 'error', 'warning', 'info' );
-					$requested_type = sanitize_text_field( wp_unslash( $_REQUEST['c4pmessageType'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-					$message_type   = in_array( $requested_type, $allowed_types, true ) ? $requested_type : 'info';
-				}
-				$html .= '<div class="notice notice-' . $message_type . ' is-dismissible">';
-				$html .= '<p>' . $message . '</p>';
-				$html .= '</div>';
-				echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- content is already escaped above
-			}
+		if ( ! current_user_can( 'manage_options' ) || ! isset( $_GET['c4p-notice'], $_GET['page'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only; the code selects one of a fixed set of messages.
+			return;
+		}
+		$page = sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( 0 !== strpos( $page, 'c4p-' ) ) {
+			return;
+		}
+		$count  = isset( $_GET['c4p-count'] ) ? absint( wp_unslash( $_GET['c4p-count'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$notice = self::notice_message( sanitize_key( wp_unslash( $_GET['c4p-notice'] ) ), $count ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( null === $notice ) {
+			return;
+		}
+		printf(
+			'<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>',
+			esc_attr( $notice[0] ),
+			esc_html( $notice[1] )
+		);
+	}
+
+	/**
+	 * Returns the notice type and message for a notice code.
+	 *
+	 * @since 3.17.0
+	 * @param string $code  Notice code.
+	 * @param int    $count Number the message reports, where it has one.
+	 * @return array{0: string, 1: string}|null Notice type and message, or null for an unknown code.
+	 */
+	public static function notice_message( string $code, int $count = 0 ): ?array {
+		switch ( $code ) {
+			case 'saved':
+				return array( 'success', __( 'Saved!', 'custom-404-pro' ) );
+			case 'invalid-url':
+				return array( 'error', __( 'Please enter a valid URL starting with http:// or https://.', 'custom-404-pro' ) );
+			case 'logs-deleted':
+				return array( 'success', __( 'Log(s) successfully deleted!', 'custom-404-pro' ) );
+			case 'logs-none-selected':
+				return array( 'warning', __( 'Please select a few logs to delete and try again.', 'custom-404-pro' ) );
+			case 'logs-all-deleted':
+				return array( 'success', __( 'All Logs successfully deleted!', 'custom-404-pro' ) );
+			case 'logs-pruned':
+				return array(
+					'success',
+					sprintf(
+						/* translators: %d: number of log rows pruned */
+						_n( 'Pruned %d log row.', 'Pruned %d log rows.', $count, 'custom-404-pro' ),
+						$count
+					),
+				);
+		}
+		return null;
+	}
+
+	/**
+	 * Lets WordPress strip the notice parameters from the address bar once shown.
+	 *
+	 * Without this, reloading the page or bookmarking it repeats the notice.
+	 *
+	 * @since 3.17.0
+	 * @param string[] $args Query args core removes.
+	 * @return string[]
+	 */
+	public function removable_query_args( $args ): array {
+		$args   = (array) $args;
+		$args[] = 'c4p-notice';
+		$args[] = 'c4p-count';
+		return $args;
+	}
+
+	/**
+	 * Redirects to a plugin screen with a notice, then exits.
+	 *
+	 * @since 3.17.0
+	 * @param string $page   Admin page slug.
+	 * @param string $notice Notice code, see notice_message().
+	 * @param array  $args   Extra query args, such as tab or c4p-count.
+	 */
+	private function redirect_with_notice( string $page, string $notice, array $args = array() ) {
+		$url = add_query_arg(
+			array_merge( array( 'page' => $page ), $args, array( 'c4p-notice' => $notice ) ),
+			admin_url( 'admin.php' )
+		);
+		if ( wp_safe_redirect( $url ) ) {
+			exit;
 		}
 	}
 
@@ -130,12 +209,13 @@ class AdminClass {
 		if ( check_admin_referer( 'form-settings-global-redirect', 'form-settings-global-redirect' ) && current_user_can( 'manage_options' ) ) {
 			$mode = isset( $_POST['mode'] ) ? sanitize_text_field( wp_unslash( $_POST['mode'] ) ) : '';
 			$page = isset( $_POST['mode_page'] ) ? sanitize_text_field( wp_unslash( $_POST['mode_page'] ) ) : '';
-			$url  = isset( $_POST['mode_url'] ) ? sanitize_text_field( wp_unslash( $_POST['mode_url'] ) ) : '';
-			self::update_mode( $mode, $page, $url );
-			$message = rawurlencode( __( 'Saved!', 'custom-404-pro' ) );
-			if ( wp_safe_redirect( admin_url( 'admin.php?page=c4p-settings&tab=global-redirect&c4pmessage=' . $message . '&c4pmessageType=success' ) ) ) {
-				exit;
+			$url  = isset( $_POST['mode_url'] ) ? self::sanitize_redirect_url( wp_unslash( $_POST['mode_url'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitize_redirect_url() runs esc_url_raw().
+			if ( 'url' === $mode && '' === $url ) {
+				$this->redirect_with_notice( 'c4p-settings', 'invalid-url', array( 'tab' => 'global-redirect' ) );
+				return;
 			}
+			self::update_mode( $mode, $page, $url );
+			$this->redirect_with_notice( 'c4p-settings', 'saved', array( 'tab' => 'global-redirect' ) );
 		}
 	}
 
@@ -166,10 +246,7 @@ class AdminClass {
 					'log_retention_days'  => $log_retention_days,
 				)
 			);
-			$message = rawurlencode( __( 'Saved!', 'custom-404-pro' ) );
-			if ( wp_safe_redirect( admin_url( 'admin.php?page=c4p-settings&tab=general&c4pmessage=' . $message . '&c4pmessageType=success' ) ) ) {
-				exit;
-			}
+			$this->redirect_with_notice( 'c4p-settings', 'saved', array( 'tab' => 'general' ) );
 		}
 	}
 
@@ -178,46 +255,60 @@ class AdminClass {
 	 */
 	public function custom_404_pro_admin_init() {
 		if ( current_user_can( 'manage_options' ) ) {
-			if ( array_key_exists( 'action', $_REQUEST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-				$action = sanitize_text_field( wp_unslash( $_REQUEST['action'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-				$nonce  = isset( $_REQUEST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-				if ( 'c4p-logs--delete' === $action && wp_verify_nonce( $nonce, 'c4p-logs--delete' ) ) {
-					if ( array_key_exists( 'path', $_REQUEST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-						$path = is_array( $_REQUEST['path'] ) ? array_map( 'absint', $_REQUEST['path'] ) : absint( $_REQUEST['path'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$action = self::requested_log_action();
+			if ( '' !== $action ) {
+				$nonce = isset( $_REQUEST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				// Two ways to ask for this: the row's Delete link carries a
+				// c4p-logs--delete nonce, and the Delete bulk action submits the list
+				// table form, whose only nonce is bulk-logs. Accepting just the first
+				// left bulk Delete doing nothing from 3.11.1 to 3.16.2. bulk-logs is
+				// the list table's own nonce and only ever deletes the ticked rows.
+				if ( 'c4p-logs--delete' === $action && ( wp_verify_nonce( $nonce, 'c4p-logs--delete' ) || wp_verify_nonce( $nonce, 'bulk-logs' ) ) ) {
+					if ( array_key_exists( 'path', $_REQUEST ) ) {
+						$path = is_array( $_REQUEST['path'] ) ? array_map( 'absint', $_REQUEST['path'] ) : absint( $_REQUEST['path'] );
 						$this->helpers->delete_logs( $path );
-						$message = rawurlencode( __( 'Log(s) successfully deleted!', 'custom-404-pro' ) );
-						if ( wp_safe_redirect( admin_url( 'admin.php?page=c4p-main&c4pmessage=' . $message . '&c4pmessageType=success' ) ) ) {
-							exit;
-						}
+						$this->redirect_with_notice( 'c4p-main', 'logs-deleted' );
 					} else {
-						$message = rawurlencode( __( 'Please select a few logs to delete and try again.', 'custom-404-pro' ) );
-						if ( wp_safe_redirect( admin_url( 'admin.php?page=c4p-main&c4pmessage=' . $message . '&c4pmessageType=warning' ) ) ) {
-							exit;
-						}
+						$this->redirect_with_notice( 'c4p-main', 'logs-none-selected' );
 					}
-				} elseif ( 'c4p-logs--delete-all' === $action && wp_verify_nonce( $nonce, 'bulk-logs' ) ) {
+				} elseif ( 'c4p-logs--delete-all' === $action && wp_verify_nonce( $nonce, 'c4p-logs--delete-all' ) ) {
+					// Only the confirmation panel on the Logs screen carries this
+					// nonce. Choosing Delete All in the bulk menu (bulk-logs nonce)
+					// just opens that panel: before 3.17.0 it emptied the table at
+					// once, one menu entry away from Delete.
 					$this->helpers->delete_logs( 'all' );
-					$message = rawurlencode( __( 'All Logs successfully deleted!', 'custom-404-pro' ) );
-					if ( wp_safe_redirect( admin_url( 'admin.php?page=c4p-main&c4pmessage=' . $message . '&c4pmessageType=success' ) ) ) {
-						exit;
-					}
+					$this->redirect_with_notice( 'c4p-main', 'logs-all-deleted' );
 				} elseif ( 'c4p-logs--export-csv' === $action && wp_verify_nonce( $nonce, 'bulk-logs' ) ) {
 					$this->helpers->export_logs_csv();
 				} elseif ( 'c4p-logs--prune' === $action && wp_verify_nonce( $nonce, 'c4p-logs--prune' ) ) {
 					$deleted = $this->helpers->prune_logs();
-					$message = rawurlencode(
-						sprintf(
-							/* translators: %d: number of log rows pruned */
-							_n( 'Pruned %d log row.', 'Pruned %d log rows.', $deleted, 'custom-404-pro' ),
-							$deleted
-						)
-					);
-					if ( wp_safe_redirect( admin_url( 'admin.php?page=c4p-main&c4pmessage=' . $message . '&c4pmessageType=success' ) ) ) {
-						exit;
-					}
+					$this->redirect_with_notice( 'c4p-main', 'logs-pruned', array( 'c4p-count' => $deleted ) );
 				}
 			}
 		}
+	}
+
+	/**
+	 * Returns the log action the request asks for, or '' for none.
+	 *
+	 * The logs list table renders a bulk-action dropdown above the table
+	 * (`action`) and another below it (`action2`); whichever was not used
+	 * submits "-1". Only reading `action` ignored every choice made in the
+	 * bottom dropdown.
+	 *
+	 * @since 3.17.0
+	 * @return string Sanitised action name.
+	 */
+	private static function requested_log_action(): string {
+		foreach ( array( 'action', 'action2' ) as $key ) {
+			if ( isset( $_REQUEST[ $key ] ) && is_string( $_REQUEST[ $key ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- the caller verifies the nonce for the action returned.
+				$value = sanitize_text_field( wp_unslash( $_REQUEST[ $key ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				if ( '' !== $value && '-1' !== $value ) {
+					return $value;
+				}
+			}
+		}
+		return '';
 	}
 
 	/**
@@ -231,19 +322,100 @@ class AdminClass {
 				self::custom_404_pro_log( $options['send_email'] ?? '', $email_cooldown );
 			}
 			if ( 'page' === ( $options['mode'] ?? '' ) ) {
-				$page_id   = $this->resolve_multilingual_page_id( (int) ( $options['mode_page'] ?? 0 ) );
-				$permalink = get_permalink( $page_id );
-				if ( $permalink ) {
+				$page_id = $this->resolve_multilingual_page_id( (int) ( $options['mode_page'] ?? 0 ) );
+				// Visitors can only see a published page. A draft, pending, private or
+				// trashed page 404s for them too, so redirecting there would loop.
+				$permalink = 'publish' === get_post_status( $page_id ) ? get_permalink( $page_id ) : false;
+				if ( $permalink && ! self::is_current_request_url( $permalink ) ) {
 					if ( wp_safe_redirect( $permalink, (int) ( $options['redirect_error_code'] ?? 302 ) ) ) {
 						exit;
 					}
 				}
 			} elseif ( 'url' === ( $options['mode'] ?? '' ) ) {
-				if ( wp_safe_redirect( $options['mode_url'] ?? '', (int) ( $options['redirect_error_code'] ?? 302 ) ) ) {
+				$url = self::sanitize_redirect_url( $options['mode_url'] ?? '' );
+				// Not wp_safe_redirect(): the target is an address the administrator
+				// typed in, normally on another site, and wp_safe_redirect() replaces
+				// any host outside allowed_redirect_hosts with wp-admin. Between 3.12.3
+				// and 3.16.2 that sent every visitor who hit a 404 to the login screen.
+				if ( '' !== $url && ! self::is_current_request_url( $url ) && wp_redirect( $url, (int) ( $options['redirect_error_code'] ?? 302 ), 'Custom 404 Pro' ) ) { // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- admin-configured, deliberately off-site target.
 					exit;
 				}
 			}
 		}
+	}
+
+	/**
+	 * Whether a URL points back at the request currently being handled.
+	 *
+	 * Redirecting a 404 to the address that produced it is an endless loop: the
+	 * browser gives up after about twenty hops, and every hop writes a log row.
+	 * It happens when the configured URL is itself missing, or when an admin
+	 * picks the URL of a page that does not exist yet.
+	 *
+	 * Compared on host, port, path and query. The scheme, a trailing slash and
+	 * the fragment are ignored, because none of them changes what WordPress
+	 * serves: an http:// target on an https-only site is upgraded by the server
+	 * and comes straight back here. A relative target is taken to be on the
+	 * current host.
+	 *
+	 * @since 3.17.0
+	 * @param string $url Redirect target.
+	 * @return bool True when the target is the current request.
+	 */
+	public static function is_current_request_url( string $url ): bool {
+		// Only compared, never stored or output, so no sanitising is needed.
+		$host = isset( $_SERVER['HTTP_HOST'] ) ? (string) wp_unslash( $_SERVER['HTTP_HOST'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( '' === $host || '' === $uri ) {
+			return false;
+		}
+
+		$current = self::url_identity( '//' . $host . $uri, '' );
+		$target  = self::url_identity( $url, null === $current ? '' : strtok( $current, '/' ) );
+		return null !== $current && $current === $target;
+	}
+
+	/**
+	 * Reduces a URL to what decides which resource it addresses.
+	 *
+	 * @since 3.17.0
+	 * @param string $url          URL, absolute or host-relative.
+	 * @param string $default_host Host (with port) to assume when $url has none.
+	 * @return string|null "host[:port]/path[?query]", or null if unparseable.
+	 */
+	private static function url_identity( string $url, string $default_host ): ?string {
+		$parts = wp_parse_url( $url );
+		if ( false === $parts ) {
+			return null;
+		}
+		if ( isset( $parts['host'] ) ) {
+			$host = strtolower( $parts['host'] ) . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
+		} else {
+			$host = $default_host;
+		}
+		$path  = '/' . trim( $parts['path'] ?? '', '/' );
+		$query = isset( $parts['query'] ) && '' !== $parts['query'] ? '?' . $parts['query'] : '';
+		return $host . $path . $query;
+	}
+
+	/**
+	 * Sanitises the custom redirect URL.
+	 *
+	 * Used when the setting is saved and again before redirecting, so a value
+	 * stored by an older version (which only ran sanitize_text_field()) is held
+	 * to the same rule. Only http and https survive: anything else, such as a
+	 * javascript: or data: URL, comes back as an empty string.
+	 *
+	 * @since 3.17.0
+	 * @param mixed $url Raw URL.
+	 * @return string Sanitised URL, or '' when it is not a usable http(s) URL.
+	 */
+	public static function sanitize_redirect_url( $url ): string {
+		$url = trim( (string) $url );
+		if ( '' === $url ) {
+			return '';
+		}
+		return esc_url_raw( $url, array( 'http', 'https' ) );
 	}
 
 	/**
@@ -279,15 +451,7 @@ class AdminClass {
 	 */
 	private function custom_404_pro_log( $is_email, $email_cooldown = HOUR_IN_SECONDS ) {
 		global $wpdb;
-		if ( empty( $this->helpers->get_setting( 'log_ip' ) ) ) {
-			$ip = 'N/A';
-		} elseif ( ! empty( $_SERVER['HTTP_CLIENT_IP'] ) ) {
-			$ip = sanitize_text_field( wp_unslash( $_SERVER['HTTP_CLIENT_IP'] ) );
-		} elseif ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
-			$ip = sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) );
-		} else {
-			$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
-		}
+		$ip = empty( $this->helpers->get_setting( 'log_ip' ) ) ? 'N/A' : self::client_ip();
 		$path    = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 		$referer = '';
 		if ( array_key_exists( 'HTTP_REFERER', $_SERVER ) ) {
@@ -300,6 +464,76 @@ class AdminClass {
 			self::custom_404_pro_send_mail( $ip, $path, $referer, $user_agent );
 			set_transient( 'custom_404_pro_email_cooldown', true, $email_cooldown );
 		}
+	}
+
+	/**
+	 * Suggests privacy policy text describing what the plugin records.
+	 *
+	 * Shown to administrators under Settings > Privacy > Policy Guide, where
+	 * WordPress collects each plugin's suggestions for the site's policy.
+	 * The 404 log holds IP addresses, user agents and referrers, which are
+	 * personal data in many jurisdictions. The logs are not tied to a user
+	 * account or email address, so WordPress's export and erase tools, which
+	 * look people up by email, cannot find them; the text says so.
+	 *
+	 * @since 3.17.0
+	 */
+	public function add_privacy_policy_content() {
+		if ( ! function_exists( 'wp_add_privacy_policy_content' ) ) {
+			return;
+		}
+
+		// Core's layout: guidance for the administrator in the tutorial class,
+		// then the text they can copy into their policy.
+		$content  = '<p class="privacy-policy-tutorial">' . esc_html__( 'The 404 log is not linked to user accounts or email addresses, so WordPress\'s personal data export and erasure tools cannot find it. To remove someone\'s entries, search the log for their IP address and delete the results.', 'custom-404-pro' ) . '</p>';
+		$content .= '<strong class="privacy-policy-tutorial">' . esc_html__( 'Suggested text:', 'custom-404-pro' ) . ' </strong>';
+		$content .= '<p>' . esc_html__( 'When you request a page on this site that does not exist, we may record the request so that broken links can be found and fixed. The record holds the address you requested, the page that linked to it, your browser\'s user agent string, the time, and your IP address.', 'custom-404-pro' ) . '</p>';
+		$content .= '<p>' . esc_html__( 'These records are stored in this site\'s database, are not shared with third parties, and are deleted after the retention period the site has set, or by an administrator. The site administrator may also receive them by email.', 'custom-404-pro' ) . '</p>';
+
+		wp_add_privacy_policy_content( __( 'Custom 404 Pro', 'custom-404-pro' ), $content );
+	}
+
+	/**
+	 * Returns the visitor's IP address for the log and notification email.
+	 *
+	 * Taken from REMOTE_ADDR, the address the connection came from. Before
+	 * 3.17.0 the Client-IP and X-Forwarded-For request headers were preferred,
+	 * but any visitor can send those with any value, so anyone could put any
+	 * IP address, or any text at all, into the log and the email.
+	 *
+	 * Behind a reverse proxy or CDN, REMOTE_ADDR is the proxy unless the web
+	 * server restores the client address (most hosts and Cloudflare setups do).
+	 * Where it does not, use the custom_404_pro_client_ip filter to read the
+	 * header that proxy sets.
+	 *
+	 * @since 3.17.0
+	 * @return string A valid IPv4 or IPv6 address, or '' when there is none.
+	 */
+	public static function client_ip(): string {
+		// Validated as an IP address below, which is stricter than sanitising.
+		$remote_addr = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+
+		/**
+		 * Filters the IP address recorded for a 404.
+		 *
+		 * Example, for a site behind a proxy that sets X-Real-IP and does not
+		 * restore REMOTE_ADDR itself:
+		 *
+		 *     add_filter( 'custom_404_pro_client_ip', function ( $ip ) {
+		 *         return $_SERVER['HTTP_X_REAL_IP'] ?? $ip;
+		 *     } );
+		 *
+		 * Only do this when every request passes through that proxy; otherwise
+		 * visitors can set the header themselves. A value that is not a valid
+		 * IP address is recorded as empty.
+		 *
+		 * @since 3.17.0
+		 * @param string $ip The connection's address (REMOTE_ADDR).
+		 */
+		$ip = apply_filters( 'custom_404_pro_client_ip', $remote_addr );
+		$ip = is_string( $ip ) ? trim( $ip ) : '';
+
+		return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
 	}
 
 	/**
@@ -336,6 +570,7 @@ class AdminClass {
 	 * the admin's HTML mail client.
 	 *
 	 * @since 3.15.5 Escapes all interpolated values.
+	 * @since 3.17.0 No longer sets a From header.
 	 * @param string $ip         User IP address.
 	 * @param string $path       Requested 404 path.
 	 * @param string $referer    HTTP referer.
@@ -350,8 +585,12 @@ class AdminClass {
 		} else {
 			$current_site_name = get_bloginfo( 'name' );
 		}
-		$headers[] = 'From: Site Admin <' . $admin_email . '>' . "\r\n";
-		$headers[] = 'Content-Type: text/html; charset=UTF-8';
+		// No From header: core sends as wordpress@<this site's domain>, or as
+		// whatever an SMTP plugin configures. Before 3.17.0 the mail claimed to
+		// come from admin_email, so for an admin on gmail.com or outlook.com it
+		// was sent from a server those domains do not authorise. DMARC then
+		// sends it to spam or rejects it outright.
+		$headers   = array( 'Content-Type: text/html; charset=UTF-8' );
 		$message   = '<p>' . esc_html__( 'Here are the 404 Log Details:', 'custom-404-pro' ) . '</p>';
 		$message  .= '<table>';
 		$message  .= '<tr>';

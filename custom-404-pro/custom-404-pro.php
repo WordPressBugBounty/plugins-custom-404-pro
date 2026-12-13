@@ -3,8 +3,8 @@
  * Plugin Name: Custom 404 Pro
  * Plugin URI: https://wordpress.org/plugins/custom-404-pro/
  * Description: Override the default 404 page with any page or a custom URL from the Admin Panel.
- * Version: 3.16.0
- * Requires at least: 5.0
+ * Version: 3.17.0
+ * Requires at least: 6.4
  * Requires PHP: 7.4
  * Author: Kunal Nagar
  * Author URI: https://www.kunalnagar.in
@@ -20,22 +20,26 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-define( 'CUSTOM_404_PRO_VERSION', '3.16.0' );
+define( 'CUSTOM_404_PRO_VERSION', '3.17.0' );
 
 /**
  * Runs on plugin activation.
+ *
+ * @param bool $network_wide Whether the plugin is being activated for the whole network.
  */
-function activate_custom_404_pro() {
+function activate_custom_404_pro( $network_wide = false ) {
 	include_once plugin_dir_path( __FILE__ ) . 'includes/class-activateclass.php';
-	ActivateClass::activate();
+	ActivateClass::activate( (bool) $network_wide );
 }
 
 /**
  * Runs on plugin deactivation.
+ *
+ * @param bool $network_wide Whether the plugin is being deactivated for the whole network.
  */
-function deactivate_custom_404_pro() {
+function deactivate_custom_404_pro( $network_wide = false ) {
 	include_once plugin_dir_path( __FILE__ ) . 'includes/class-deactivateclass.php';
-	DeactivateClass::deactivate();
+	DeactivateClass::deactivate( (bool) $network_wide );
 }
 
 /**
