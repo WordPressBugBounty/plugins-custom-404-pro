@@ -4,7 +4,7 @@ Donate link: https://www.paypal.me/kunalnagar88/10
 Tags: 404, redirect, custom 404, error page, logging
 Requires at least: 6.4
 Tested up to: 7.2
-Stable tag: 3.17.0
+Stable tag: 3.18.0
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -78,6 +78,10 @@ The plugin records the address the connection came from (`REMOTE_ADDR`). It does
 
 Always uninstall the plugin from the **Plugins** screen (do not delete the folder directly from the server). Deleting the folder bypasses the uninstall hook and leaves orphaned data in the database. Reinstalling over stale data can cause unexpected behaviour.
 
+= Is the plugin available in my language? =
+
+Japanese is included. Other languages are translated by volunteers on [translate.wordpress.org](https://translate.wordpress.org/projects/wp-plugins/custom-404-pro/), and anyone with a WordPress.org account can help. Once a language is 90% translated, WordPress installs it on sites in that language automatically. To report a wrong translation, open an issue on [GitHub](https://github.com/kunalnagar/custom-404-pro/issues/new?template=translation.yml).
+
 = How do I report a bug or request a feature? =
 
 Please open an issue on [GitHub](https://github.com/kunalnagar/custom-404-pro/issues). The WordPress.org support forum is not monitored.
@@ -100,6 +104,10 @@ Updates the logs table once, on the first admin page load after updating (about 
 Confirms compatibility with WordPress 7.1. The declared minimum WordPress version has been corrected from 3.0.1 to 5.0 to match what the plugin actually supports.
 
 == Changelog ==
+
+= 3.18.0 =
+* New: the plugin's screens, notices and emails are available in Japanese. Sites set to Japanese pick it up automatically. The translation is machine-assisted; please report wording that reads oddly on GitHub. Once a Japanese language pack is published on translate.wordpress.org, WordPress uses that instead.
+* Want the plugin in your language? See the new FAQ entry "Is the plugin available in my language?" for how to contribute a translation.
 
 = 3.17.0 =
 * Requires WordPress 6.4 or later, up from 5.0. 6.4 is the oldest version the plugin is tested against; sites on older WordPress keep 3.16.2, as WordPress won't install an update they can't run.
